@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartBin · IoT Monitor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@300;400;500;600&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0e14;
+    --surface: #111720;
+    --surface2: #18212e;
+    --border: #1e2d3d;
+    --teal: #00d4aa;
+    --teal-dim: #00d4aa22;
+    --amber: #f5a623;
+    --amber-dim: #f5a62320;
+    --red: #ff4d4d;
+    --red-dim: #ff4d4d22;
+    --text: #c9d1dc;
+    --text-muted:#5a6a7e;
+    --text-dim: #3a4a5e;
+    --mono: 'JetBrains Mono', monospace;
+    --sans: 'Inter', sans-serif;
+  }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); }
+  .shell {
+    min-height: 100vh;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+  }
+  /* ── HEADER ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    gap: 16px;
+  }
+  .logo {
+    display: flex; align-items: center; gap: 10px;
+    font-family: var(--mono); font-size: 1.1rem; font-weight: 700;
+    color: var(--teal); letter-spacing: -0.5px;
+  }
+  .logo svg { flex-shrink: 0; }
+  .logo span { color: var(--text); font-weight: 400; }
+  #conn-badge {
+    display: flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
+    padding: 5px 12px; border-radius: 20px; border: 1px solid var(--border);
+    background: var(--surface2); color: var(--text-muted);
+    transition: all 0.3s;
+  }
+  #conn-badge.connected { border-color: var(--teal); color: var(--teal); background: var(--teal-dim); }
+  #conn-badge.error { border-color: var(--red); color: var(--red); background: var(--red-dim); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  #conn-badge.connected .dot { animation: pulse-dot 2s infinite; }
+  @keyframes pulse-dot { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  /* ── MAIN GRID ── */
+  main {
+    padding: 24px 20px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+    align-content: start;
+    justify-items: stretch;
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+
+  /* ── SENSOR CARDS ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.4s;
+    min-height: 280px;
+    width: 100%;
+    max-width: 100%;
+  }
+  .card.alert-warn { border-color: var(--amber); }
+  .card.alert-crit { border-color: var(--red); }
+
+  .card-label {
+    font-family: var(--mono); font-size: 0.68rem; font-weight: 600;
+    letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+  .card-title {
+    font-family: var(--sans); font-size: 1rem; font-weight: 500; color: var(--text);
+    margin-bottom: 20px;
+  }
+
+  .pulse-ring {
+    position: absolute; top: 20px; right: 20px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--teal); opacity: 0;
+  }
+  .pulse-ring.fire { animation: ring-fire 0.7s ease-out forwards; }
+  @keyframes ring-fire {
+    0%   { opacity: 1; transform: scale(1); box-shadow: 0 0 0 0 var(--teal); }
+    100% { opacity: 0; transform: scale(1.5); box-shadow: 0 0 0 14px transparent; }
+  }
+
+  /* ── GAS GAUGE ── */
+  .gauge-wrap { 
+    width: 100%; 
+    display: flex; 
+    flex-direction: column; 
+    align-items: center; 
+    gap: 12px; 
+  }
+  .gauge-svg { 
+    width: 100%; 
+    max-width: 220px; 
+    height: auto; 
+    overflow: visible; 
+  }
+  .gauge-track { fill: none; stroke: var(--border); stroke-width: 12; stroke-linecap: round; }
+  .gauge-fill  { fill: none; stroke-width: 12; stroke-linecap: round;
+    transition: stroke-dashoffset 0.6s cubic-bezier(.4,0,.2,1), stroke 0.4s; }
+  .gauge-value {
+    font-family: var(--mono); font-size: 2rem; font-weight: 700; fill: var(--teal);
+    text-anchor: middle; dominant-baseline: middle; transition: fill 0.4s;
+  }
+  .gauge-unit { font-family: var(--mono); font-size: 0.65rem; fill: var(--text-muted); text-anchor: middle; }
+  .gas-status {
+    font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.06em;
+    padding: 4px 12px; border-radius: 4px; font-weight: 600;
+    background: var(--teal-dim); color: var(--teal); transition: all 0.3s;
+  }
+  .gas-status.warn { background: var(--amber-dim); color: var(--amber); }
+  .gas-status.crit { background: var(--red-dim); color: var(--red); }
+
+  /* ── FILL LEVEL ── */
+  .fill-wrap { 
+    width: 100%; 
+    display: flex; 
+    flex-direction: column; 
+    gap: 10px; 
+  }
+  .fill-header { display: flex; justify-content: space-between; align-items: baseline; }
+  .fill-pct { font-family: var(--mono); font-size: 2.4rem; font-weight: 700; color: var(--teal); transition: color 0.4s; }
+  .fill-raw { font-family: var(--mono); font-size: 0.75rem; color: var(--text-muted); }
+  .bar-track { width: 100%; height: 14px; border-radius: 8px; background: var(--border); overflow: hidden; }
+  .bar-fill {
+    height: 100%; border-radius: 8px;
+    background: linear-gradient(90deg, var(--teal), #00a8ff);
+    transition: width 0.7s cubic-bezier(.4,0,.2,1), background 0.4s;
+    position: relative;
+  }
+  .bar-fill.warn { background: linear-gradient(90deg, var(--amber), #ff8c00); }
+  .bar-fill.crit { background: linear-gradient(90deg, var(--red), #ff0044); }
+  .bar-fill::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent 70%, rgba(255,255,255,0.15));
+    border-radius: 8px;
+  }
+  .fill-labels {
+    display: flex; justify-content: space-between;
+    font-family: var(--mono); font-size: 0.6rem; color: var(--text-dim);
+  }
+  .fill-status {
+    font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.06em;
+    padding: 4px 12px; border-radius: 4px; font-weight: 600; width: fit-content;
+    background: var(--teal-dim); color: var(--teal); transition: all 0.3s;
+  }
+  .fill-status.warn { background: var(--amber-dim); color: var(--amber); }
+  .fill-status.crit { background: var(--red-dim); color: var(--red); }
+
+  /* ── TRASH AMOUNT ── */
+  .trash-display {
+    background: rgba(0, 0, 0, 0.05);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+    width: 100%;
+    min-height: 180px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    transition: border-color 0.4s, background-color 0.4s;
+  }
+  .trash-display.has-value { border-color: rgba(0, 0, 0, 0.05); background: rgba(0, 0, 0, 0.1); }
+  .trash-value {
+    font-family: var(--mono);
+    font-size: 3rem;
+    font-weight: 700;
+    color: var(--teal);
+    letter-spacing: -0.05em;
+    text-align: center;
+    word-break: break-word;
+    max-width: 100%;
+  }
+  .trash-status {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(0, 212, 170, 0.05);
+    color: var(--teal);
+    text-align: center;
+  }
+  .trash-status.warn {
+    background: rgba(255, 60, 60, 0.18);
+    color: var(--red);
+  }
+  .trash-status.basic {
+    background: rgba(94, 106, 126, 0.12);
+    color: var(--text-muted);
+  }
+  .trash-note {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    color: var(--text);
+    text-align: center;
+    opacity: 0.85;
+    max-width: 100%;
+    word-break: break-word;
+  }
+  .trash-error {
+    color: var(--red);
+    font-weight: 600;
+  }
+
+  /* ── LOG ── */
+  .log-card { grid-column: 1 / -1; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; width: 100%; max-width: 100%; }
+  .log-header { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+  .log-title { font-family: var(--mono); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+  .log-clear { background: none; border: none; color: var(--text-dim); font-family: var(--mono); font-size: 0.68rem; cursor: pointer; letter-spacing: 0.05em; transition: color 0.2s; }
+  .log-clear:hover { color: var(--red); }
+  .log-body { padding: 8px 0; max-height: 200px; overflow-y: auto; font-family: var(--mono); font-size: 0.75rem; }
+  .log-body::-webkit-scrollbar { width: 4px; }
+  .log-body::-webkit-scrollbar-track { background: var(--surface); }
+  .log-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .log-entry {
+    display: grid; grid-template-columns: 90px 160px 1fr;
+    padding: 5px 20px; gap: 12px; align-items: center;
+    border-bottom: 1px solid var(--border);
+    animation: log-in 0.25s ease-out;
+  }
+  @keyframes log-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
+  .log-entry:last-child { border-bottom: none; }
+  .log-ts { color: var(--text-dim); }
+  .log-topic { color: var(--teal); }
+  .log-payload { color: var(--text); }
+
+  /* ── FOOTER ── */
+  footer {
+    padding: 12px 28px; border-top: 1px solid var(--border); background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between;
+    font-family: var(--mono); font-size: 0.67rem; color: var(--text-dim); flex-wrap: wrap; gap: 8px;
+  }
+  #last-updated { color: var(--text-muted); }
+
+  @media (max-width: 900px) {
+    main {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 600px) {
+    header, main, footer { padding-left: 16px; padding-right: 16px; }
+    main {
+      grid-template-columns: 1fr;
+    }
+    .gauge-svg { width: 150px; height: 84px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <header>
+    <div class="logo">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+        <rect x="7" y="10" width="14" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M5 10h18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M10 10V7a4 4 0 018 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="14" cy="18" r="2" fill="currentColor" opacity="0.5"/>
+        <path d="M14 20v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.5"/>
+      </svg>
+      Monitoring Kebersihan Lingkungan <span>&nbsp;·&nbsp; IoT Monitor</span>
+    </div>
+    <div id="conn-badge"><span class="dot"></span><span id="conn-text">CONNECTING…</span></div>
+  </header>
+
+  <main>
+
+    <!-- GAS SENSOR -->
+    <div class="card" id="card-gas">
+      <div class="card-label">Sensor 01</div>
+      <div class="card-title">MQ-135 · Air Quality</div>
+      <div class="pulse-ring" id="pulse-gas"></div>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" viewBox="0 0 180 100">
+          <path class="gauge-track" d="M 16,90 A 74,74 0 0,1 164,90" stroke-dasharray="232.5" stroke-dashoffset="0"/>
+          <path class="gauge-fill" id="gauge-fill-gas" d="M 16,90 A 74,74 0 0,1 164,90"
+            stroke="var(--teal)" stroke-dasharray="232.5" stroke-dashoffset="232.5"/>
+          <text class="gauge-value" id="gauge-val-gas" x="90" y="75">--</text>
+          <text class="gauge-unit" x="90" y="92">ppm / raw ADC</text>
+        </svg>
+        <div class="gas-status" id="gas-status">WAITING FOR DATA</div>
+      </div>
+    </div>
+
+    <!-- ULTRASONIC -->
+    <div class="card" id="card-ultra">
+      <div class="card-label">Sensor 02</div>
+      <div class="card-title">Ultrasonic · Bin Fill Level</div>
+      <div class="pulse-ring" id="pulse-ultra"></div>
+      <div class="fill-wrap">
+        <div class="fill-header">
+          <div class="fill-pct" id="fill-pct">-- %</div>
+          <div class="fill-raw" id="fill-raw">-- cm</div>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" id="bar-fill" style="width:0%"></div>
+        </div>
+        <div class="fill-labels"><span>EMPTY</span><span>50%</span><span>FULL</span></div>
+        <div class="fill-status" id="fill-status">WAITING FOR DATA</div>
+      </div>
+    </div>
+
+    <!-- TRASH AMOUNT -->
+    <div class="card" id="card-amount">
+      <div class="card-label">Trash Sensor</div>
+      <div class="card-title">Trash Detection</div>
+      <div class="pulse-ring" id="pulse-amount"></div>
+      <div class="trash-display" id="trash-display">
+        <div class="trash-value" id="trash-value">--</div>
+        <div class="trash-status basic" id="trash-status">Menunggu Data</div>
+        <div class="trash-note" id="trash-note">No data received yet…</div>
+      </div>
+    </div>
+
+    <!-- LOG -->
+    <div class="log-card">
+      <div class="log-header">
+        <span class="log-title">&#9632; Live Event Log</span>
+        <button class="log-clear" onclick="clearLog()">CLEAR</button>
+      </div>
+      <div class="log-body" id="log-body">
+        <div style="padding:14px 20px; color:var(--text-dim); font-family:var(--mono); font-size:0.75rem;">
+          Connecting to broker…
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <footer>
+    <span>SmartBin Dashboard · MQTT over WebSocket · broker.emqx.io</span>
+    <span id="last-updated">No data yet</span>
+  </footer>
+
+</div>
+
+<script>
+/* ═══════════════════════════════════════
+   ⚙  KONFIGURASI — ubah di sini saja
+═══════════════════════════════════════ */
+const CONFIG = {
+  broker:      'wss://broker.emqx.io:8084/mqtt',
+  topics: {
+    gas:    'Monitor_Kebersihan_Lingkungan_Tempat_Sampah/gas',
+    ultra:  'Monitor_Kebersihan_Lingkungan_Tempat_Sampah/ultrasonic',
+    amount: 'Monitor_Kebersihan_Lingkungan_Tempat_Sampah/trash_amount',
+  },
+  binDepth: 38,   // cm — jarak sensor ke dasar tong (= tong kosong 0%)
+  gasMax:   4000, // nilai ADC maksimum MQ-135 (analogRead ESP)
+  gasWarn:  1800,  // threshold warning (amber)
+  gasCrit:  3000,  // threshold bahaya (merah)
+  fillWarn: 70,   // % isi tong sampah → warning
+  fillCrit: 90,   // % isi tong sampah → penuh/bahaya
+  jumlahSampahWarn: 4, // jumlah sampah > 4 → warning
+};
+/* ══════════════════════════════════════ */
+
+function $(id) { return document.getElementById(id); }
+
+/* ── Connection badge ── */
+function setConnBadge(state, label) {
+  const b = $('conn-badge');
+  b.className = state;
+  $('conn-text').textContent = label;
+}
+
+/* ── Pulse ring on data receive ── */
+function firePulse(id) {
+  const el = $(id);
+  el.classList.remove('fire');
+  void el.offsetWidth;
+  el.classList.add('fire');
+}
+
+/* ── Event log ── */
+function logEntry(topic, payload) {
+  const body = $('log-body');
+  // Remove placeholder
+  if (body.firstChild && body.firstChild.style && body.firstChild.style.padding) body.innerHTML = '';
+  const ts  = new Date().toTimeString().slice(0, 8);
+  const row = document.createElement('div');
+  row.className = 'log-entry';
+  row.innerHTML = `<span class="log-ts">${ts}</span><span class="log-topic">${topic}</span><span class="log-payload">${payload}</span>`;
+  body.insertBefore(row, body.firstChild);
+  while (body.children.length > 60) body.removeChild(body.lastChild);
+  $('last-updated').textContent = 'Last update: ' + new Date().toLocaleTimeString();
+}
+
+function clearLog() { $('log-body').innerHTML = ''; }
+
+/* ── Gas sensor ── */
+function updateGas(rawVal) {
+  const val = parseFloat(rawVal);
+  if (isNaN(val)) return;
+  firePulse('pulse-gas');
+  $('gauge-val-gas').textContent = Math.round(val);
+
+  const pct    = Math.min(val / CONFIG.gasMax, 1);
+  const arcLen = 232.5;
+  $('gauge-fill-gas').style.strokeDashoffset = arcLen * (1 - pct);
+
+  const fill   = $('gauge-fill-gas');
+  const valEl  = $('gauge-val-gas');
+  const status = $('gas-status');
+  const card   = $('card-gas');
+
+  if (val >= CONFIG.gasCrit) {
+    fill.style.stroke = 'var(--red)'; valEl.style.fill = 'var(--red)';
+    status.className = 'gas-status crit'; status.textContent = 'DANGER · HIGH GAS';
+    card.className = 'card alert-crit';
+  } else if (val >= CONFIG.gasWarn) {
+    fill.style.stroke = 'var(--amber)'; valEl.style.fill = 'var(--amber)';
+    status.className = 'gas-status warn'; status.textContent = 'WARNING · MEDIUM GAS';
+    card.className = 'card alert-warn';
+  } else {
+    fill.style.stroke = 'var(--teal)'; valEl.style.fill = 'var(--teal)';
+    status.className = 'gas-status'; status.textContent = 'NORMAL · AIR QUALITY OK';
+    card.className = 'card';
+  }
+}
+
+/* ── Ultrasonic fill level ── */
+function updateUltra(rawVal) {
+  const dist = parseFloat(rawVal);
+  if (isNaN(dist)) return;
+  firePulse('pulse-ultra');
+  $('fill-raw').textContent = dist.toFixed(1) + ' cm';
+
+  let pct = ((CONFIG.binDepth - dist) / CONFIG.binDepth) * 100;
+  pct = Math.max(0, Math.min(100, pct));
+  if (dist <= 5) pct = 100;
+  const bar   = $('bar-fill');
+  const stat  = $('fill-status');
+  const card  = $('card-ultra');
+  const pctEl = $('fill-pct');
+
+  pctEl.textContent = Math.round(pct) + ' %';
+  bar.style.width   = pct + '%';
+
+  if (pct === 100) {
+    bar.className = 'bar-fill crit'; stat.className = 'fill-status crit';
+    stat.textContent = 'FULL · NEEDS EMPTYING'; card.className = 'card alert-crit';
+    pctEl.style.color = 'var(--red)';
+  } else if (pct >= CONFIG.fillWarn) {
+    bar.className = 'bar-fill warn'; stat.className = 'fill-status warn';
+    stat.textContent = 'ALMOST FULL'; card.className = 'card alert-warn';
+    pctEl.style.color = 'var(--amber)';
+  } else {
+    bar.className = 'bar-fill'; stat.className = 'fill-status';
+    stat.textContent = 'OK · CAPACITY AVAILABLE'; card.className = 'card';
+    pctEl.style.color = 'var(--teal)';
+  }
+}
+
+/* ── Trash amount string ── */
+function updateAmount(msg) {
+  firePulse('pulse-amount');
+  const display = $('trash-display');
+  const valueEl = $('trash-value');
+  const statusEl = $('trash-status');
+  const noteEl = $('trash-note');
+  const card = $('card-amount');
+
+  const numeric = parseFloat(msg);
+  const isNumeric = !isNaN(numeric) && isFinite(numeric);
+
+  if (valueEl && statusEl && noteEl) {
+    if (isNumeric) {
+      valueEl.textContent = numeric;
+      if (numeric > CONFIG.jumlahSampahWarn) {
+        statusEl.textContent = 'Sampah Berserakan';
+        statusEl.className = 'trash-status warn';
+        valueEl.style.color = 'var(--red)';
+        card.className = 'card alert-crit';
+      } else {
+        statusEl.textContent = 'Normal';
+        statusEl.className = 'trash-status basic';
+        valueEl.style.color = 'var(--teal)';
+        card.className = 'card';
+      }
+      noteEl.textContent = 'Last update: ' + new Date().toLocaleTimeString();
+    } else {
+      valueEl.textContent = '--';
+      valueEl.style.color = 'var(--text-dim)';
+      statusEl.textContent = 'Data Tidak Valid';
+      statusEl.className = 'trash-status warn';
+      card.className = 'card alert-warn';
+      noteEl.textContent = 'ESP hanya mengirim angka, pastikan payload numerik.';
+      noteEl.classList.add('trash-error');
+    }
+  } else {
+    display.textContent = msg;
+  }
+
+  display.classList.add('has-value');
+}
+
+/* ── MQTT ── */
+const clientId = 'smartbin_' + Math.random().toString(16).slice(2, 10);
+const client   = mqtt.connect(CONFIG.broker, { clientId, clean: true, connectTimeout: 8000, keepalive: 60 });
+
+client.on('connect', () => {
+  setConnBadge('connected', 'CONNECTED');
+  Object.values(CONFIG.topics).forEach(t => client.subscribe(t, { qos: 0 }));
+  logEntry('system', 'Connected to ' + CONFIG.broker);
+});
+
+client.on('message', (topic, payload) => {
+  const msg = payload.toString();
+  logEntry(topic, msg);
+  if (topic === CONFIG.topics.gas)    updateGas(msg);
+  if (topic === CONFIG.topics.ultra)  updateUltra(msg);
+  if (topic === CONFIG.topics.amount) updateAmount(msg);
+});
+
+client.on('error',     err => { setConnBadge('error', 'ERROR'); logEntry('error', err.message || 'Connection error'); });
+client.on('close',     ()  => { setConnBadge('', 'DISCONNECTED'); logEntry('system', 'Disconnected'); });
+client.on('reconnect', ()  => { setConnBadge('', 'RECONNECTING…'); });
+</script>
+</body>
+</html>
